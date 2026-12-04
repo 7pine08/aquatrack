@@ -7,3 +7,7 @@ coverage/
 .env*
 !.env.example
 .idea/
+firebase-applet-config.json
+firebase-env.json
+firebase-applet-config.json
+firebase-env.json

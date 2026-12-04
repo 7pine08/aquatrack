@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, ReactNode } from "react";
 import { Aquarium, getAquariumIcon, getAquariumColor } from "../data";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -59,9 +59,10 @@ interface DashboardProps {
   aquariums: Aquarium[];
   onSelect: (id: string) => void;
   onImport: (aquarium: Aquarium) => void;
+  authSlot?: ReactNode;
 }
 
-export function Dashboard({ aquariums, onSelect, onImport }: DashboardProps) {
+export function Dashboard({ aquariums, onSelect, onImport, authSlot }: DashboardProps) {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>(() => {
     try {
@@ -212,6 +213,7 @@ export function Dashboard({ aquariums, onSelect, onImport }: DashboardProps) {
               open={isAddOpen}
               onOpenChange={setIsAddOpen}
             />
+            {authSlot}
           </div>
         </header>
 

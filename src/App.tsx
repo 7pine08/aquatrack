@@ -1,4 +1,11 @@
 import { useState, useEffect } from "react";
+import { onAuthStateChanged, signInWithPopup, signOut, User } from "firebase/auth";
+import { auth, googleProvider } from "./lib/firebase";
+import {
+  initializeUserAquariums,
+  saveAquarium,
+  removeAquarium,
+} from "./lib/firestore";
 import { INITIAL_DATA, Aquarium, getChartData, WaterParameter, getAquariumIcon, getAquariumColor } from "./data";
 import { ParameterCard } from "./components/ParameterCard";
 import { ParameterChart } from "./components/ParameterChart";
@@ -7,7 +14,8 @@ import { ImportDialog } from "./components/ImportDialog";
 import { RenameDialog } from "./components/RenameDialog";
 import { Dashboard } from "./components/Dashboard";
 import { ConfirmDeleteDialog } from "./components/ConfirmDeleteDialog";
-import { Waves, LayoutDashboard, ChevronDown, Pencil, Trash2, Save, PlusCircle, ArrowLeft, Fish } from "lucide-react";
+import { AuthButton } from "./components/AuthButton";
+import { ChevronDown, Pencil, Trash2, Save, PlusCircle, ArrowLeft, Fish } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -33,7 +41,27 @@ const EMPTY_READING: WaterParameter = {
   notes: "",
 };
 
+function loadGuestAquariums(): Aquarium[] {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    return JSON.parse(saved);
+  }
+  return [
+    {
+      id: "default",
+      name: "5 gallon (Guppies)",
+      createdAt: Date.now(),
+      data: INITIAL_DATA,
+    },
+  ];
+}
+
 export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
   const [aquariums, setAquariums] = useState<Aquarium[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [view, setView] = useState<"dashboard" | "aquarium">("dashboard");
@@ -41,31 +69,86 @@ export default function App() {
   const [isDeleteTankOpen, setIsDeleteTankOpen] = useState(false);
   const [draft, setDraft] = useState<WaterParameter>(EMPTY_READING);
 
-  // Initialize data
+  // Subscribe to Firebase Auth and load either Firestore or local guest tanks
   useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      setAquariums(parsed);
-      if (parsed.length > 0) setActiveId(parsed[0].id);
-    } else {
-      const initial: Aquarium = {
-        id: "default",
-        name: "5 gallon (Guppies)",
-        createdAt: Date.now(),
-        data: INITIAL_DATA,
-      };
-      setAquariums([initial]);
-      setActiveId(initial.id);
-    }
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthLoading(false);
+      setDataLoading(true);
+      setSyncError(null);
+
+      try {
+        if (firebaseUser) {
+          const cloudTanks = await initializeUserAquariums(firebaseUser.uid);
+          setAquariums(cloudTanks);
+          setActiveId((prev) =>
+            prev && cloudTanks.some((t) => t.id === prev)
+              ? prev
+              : cloudTanks[0]?.id ?? null
+          );
+        } else {
+          const guestTanks = loadGuestAquariums();
+          setAquariums(guestTanks);
+          setActiveId((prev) =>
+            prev && guestTanks.some((t) => t.id === prev)
+              ? prev
+              : guestTanks[0]?.id ?? null
+          );
+        }
+      } catch (err) {
+        console.error("Failed to load aquariums:", err);
+        setSyncError("Could not sync with cloud storage. Showing local data.");
+        const fallback = loadGuestAquariums();
+        setAquariums(fallback);
+        setActiveId(fallback[0]?.id ?? null);
+      } finally {
+        setDataLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
 
-  // Save data
+  // Persist guest changes to localStorage only when signed out
   useEffect(() => {
-    if (aquariums.length > 0) {
+    if (!authLoading && !dataLoading && !user && aquariums.length > 0) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(aquariums));
     }
-  }, [aquariums]);
+  }, [aquariums, authLoading, dataLoading, user]);
+
+  const handleSignIn = async () => {
+    setSyncError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code !== "auth/popup-closed-by-user") {
+        console.error("Sign-in error:", err);
+        setSyncError("Google sign-in failed. Check authorized domains or popup settings.");
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    setSyncError(null);
+    try {
+      await signOut(auth);
+      setView("dashboard");
+    } catch (err) {
+      console.error("Sign-out error:", err);
+    }
+  };
+
+  const persistTank = async (tank: Aquarium) => {
+    if (!user) return;
+    try {
+      setSyncError(null);
+      await saveAquarium(user.uid, tank);
+    } catch (err) {
+      console.error("Failed to save aquarium:", err);
+      setSyncError("Failed to save changes to Firestore.");
+    }
+  };
 
   const activeAquarium = aquariums.find((a) => a.id === activeId);
   const chartData = activeAquarium ? getChartData(activeAquarium.data) : [];
@@ -73,55 +156,91 @@ export default function App() {
   const activeColorClasses = activeAquarium ? getAquariumColor(activeAquarium.id) : "bg-blue-600 text-white";
 
   const handleImport = (newAquarium: Aquarium) => {
-    setAquariums((prev) => [...prev, newAquarium]);
-    setActiveId(newAquarium.id);
+    const tankWithTimestamp: Aquarium = {
+      ...newAquarium,
+      createdAt: newAquarium.createdAt ?? Date.now(),
+    };
+    setAquariums((prev) => [...prev, tankWithTimestamp]);
+    setActiveId(tankWithTimestamp.id);
     setIsDeleteTankOpen(false);
     setIsRenameOpen(false);
     setView("aquarium");
+    void persistTank(tankWithTimestamp);
   };
 
   const handleRename = (newName: string, newDescription: string) => {
     if (!activeId) return;
+    let updatedTank: Aquarium | null = null;
     setAquariums((prev) =>
-      prev.map((a) => (a.id === activeId ? { ...a, name: newName, description: newDescription } : a))
+      prev.map((a) => {
+        if (a.id === activeId) {
+          updatedTank = { ...a, name: newName, description: newDescription };
+          return updatedTank;
+        }
+        return a;
+      })
     );
+    if (updatedTank) {
+      void persistTank(updatedTank);
+    }
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!activeId || aquariums.length <= 1) return;
-    const remaining = aquariums.filter((a) => a.id !== activeId);
+    const deletedId = activeId;
+    const remaining = aquariums.filter((a) => a.id !== deletedId);
     setIsDeleteTankOpen(false);
     setIsRenameOpen(false);
     setAquariums(remaining);
     setActiveId(remaining[0].id);
     setView("dashboard");
+
+    if (user) {
+      try {
+        setSyncError(null);
+        await removeAquarium(user.uid, deletedId);
+      } catch (err) {
+        console.error("Failed to delete aquarium:", err);
+        setSyncError("Failed to delete aquarium from Firestore.");
+      }
+    }
   };
 
   const handleSaveReading = () => {
     if (!activeId) return;
+    let updatedTank: Aquarium | null = null;
     setAquariums((prev) =>
       prev.map((a) => {
         if (a.id === activeId) {
           const newData = [...a.data, { ...draft }];
-          // Sort by date to ensure historical order
-          newData.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-          return { ...a, data: newData };
+          newData.sort((x, y) => new Date(x.date).getTime() - new Date(y.date).getTime());
+          updatedTank = { ...a, data: newData };
+          return updatedTank;
         }
         return a;
       })
     );
     setDraft({ ...EMPTY_READING, date: format(new Date(), "yyyy-MM-dd") });
+    if (updatedTank) {
+      void persistTank(updatedTank);
+    }
   };
 
   const handleDeleteRow = (index: number) => {
     if (!activeId) return;
+    let updatedTank: Aquarium | null = null;
     setAquariums((prev) =>
-      prev.map((a) =>
-        a.id === activeId
-          ? { ...a, data: a.data.filter((_, i) => i !== index) }
-          : a
-      )
+      prev.map((a) => {
+        if (a.id === activeId) {
+          updatedTank = { ...a, data: a.data.filter((_, i) => i !== index) };
+          return updatedTank;
+        }
+        return a;
+      })
     );
+    if (updatedTank) {
+      void persistTank(updatedTank);
+    }
   };
 
   const getStatus = (param: string, value: string) => {
@@ -142,18 +261,46 @@ export default function App() {
     }
   };
 
+  const authControl = (
+    <AuthButton
+      user={user}
+      loading={authLoading}
+      onSignIn={handleSignIn}
+      onSignOut={handleSignOut}
+    />
+  );
+
+  if (dataLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-50">
+        <div className="text-center space-y-4">
+          <Fish className="mx-auto h-12 w-12 text-blue-500 animate-pulse" />
+          <p className="text-slate-500 font-medium">Loading your aquariums...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (view === "dashboard") {
     return (
-      <Dashboard 
-        aquariums={aquariums} 
-        onSelect={(id) => {
-          setActiveId(id);
-          setIsDeleteTankOpen(false);
-          setIsRenameOpen(false);
-          setView("aquarium");
-        }}
-        onImport={handleImport}
-      />
+      <>
+        {syncError && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center text-xs font-medium text-amber-800">
+            {syncError}
+          </div>
+        )}
+        <Dashboard
+          aquariums={aquariums}
+          onSelect={(id) => {
+            setActiveId(id);
+            setIsDeleteTankOpen(false);
+            setIsRenameOpen(false);
+            setView("aquarium");
+          }}
+          onImport={handleImport}
+          authSlot={authControl}
+        />
+      </>
     );
   }
 
@@ -172,6 +319,12 @@ export default function App() {
     <TooltipProvider>
       <div className="min-h-screen bg-slate-50/50 p-4 md:p-8 font-sans text-slate-900">
       <div className="mx-auto max-w-7xl space-y-8">
+        {syncError && (
+          <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-2.5 text-xs font-medium text-amber-800">
+            {syncError}
+          </div>
+        )}
+
         {/* Header */}
         <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-4">
@@ -236,6 +389,7 @@ export default function App() {
           
           <div className="flex items-center gap-3">
             <ImportDialog onImport={handleImport} />
+            {authControl}
           </div>
         </header>
 
@@ -346,7 +500,3 @@ export default function App() {
     </TooltipProvider>
   );
 }
-
-
-
-
