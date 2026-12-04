@@ -1,0 +1,352 @@
+import { useState, useEffect } from "react";
+import { INITIAL_DATA, Aquarium, getChartData, WaterParameter, getAquariumIcon, getAquariumColor } from "./data";
+import { ParameterCard } from "./components/ParameterCard";
+import { ParameterChart } from "./components/ParameterChart";
+import { WaterTable } from "./components/WaterTable";
+import { ImportDialog } from "./components/ImportDialog";
+import { RenameDialog } from "./components/RenameDialog";
+import { Dashboard } from "./components/Dashboard";
+import { ConfirmDeleteDialog } from "./components/ConfirmDeleteDialog";
+import { Waves, LayoutDashboard, ChevronDown, Pencil, Trash2, Save, PlusCircle, ArrowLeft, Fish } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { format } from "date-fns";
+
+const STORAGE_KEY = "aquatrack_data";
+
+const EMPTY_READING: WaterParameter = {
+  date: format(new Date(), "yyyy-MM-dd"),
+  ph: "",
+  ammonia: "",
+  nitrite: "",
+  nitrate: "",
+  notes: "",
+};
+
+export default function App() {
+  const [aquariums, setAquariums] = useState<Aquarium[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [view, setView] = useState<"dashboard" | "aquarium">("dashboard");
+  const [isRenameOpen, setIsRenameOpen] = useState(false);
+  const [isDeleteTankOpen, setIsDeleteTankOpen] = useState(false);
+  const [draft, setDraft] = useState<WaterParameter>(EMPTY_READING);
+
+  // Initialize data
+  useEffect(() => {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      setAquariums(parsed);
+      if (parsed.length > 0) setActiveId(parsed[0].id);
+    } else {
+      const initial: Aquarium = {
+        id: "default",
+        name: "5 gallon (Guppies)",
+        createdAt: Date.now(),
+        data: INITIAL_DATA,
+      };
+      setAquariums([initial]);
+      setActiveId(initial.id);
+    }
+  }, []);
+
+  // Save data
+  useEffect(() => {
+    if (aquariums.length > 0) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(aquariums));
+    }
+  }, [aquariums]);
+
+  const activeAquarium = aquariums.find((a) => a.id === activeId);
+  const chartData = activeAquarium ? getChartData(activeAquarium.data) : [];
+  const ActiveIcon = activeAquarium ? getAquariumIcon(activeAquarium.name) : Fish;
+  const activeColorClasses = activeAquarium ? getAquariumColor(activeAquarium.id) : "bg-blue-600 text-white";
+
+  const handleImport = (newAquarium: Aquarium) => {
+    setAquariums((prev) => [...prev, newAquarium]);
+    setActiveId(newAquarium.id);
+    setIsDeleteTankOpen(false);
+    setIsRenameOpen(false);
+    setView("aquarium");
+  };
+
+  const handleRename = (newName: string, newDescription: string) => {
+    if (!activeId) return;
+    setAquariums((prev) =>
+      prev.map((a) => (a.id === activeId ? { ...a, name: newName, description: newDescription } : a))
+    );
+  };
+
+  const handleDelete = () => {
+    if (!activeId || aquariums.length <= 1) return;
+    const remaining = aquariums.filter((a) => a.id !== activeId);
+    setIsDeleteTankOpen(false);
+    setIsRenameOpen(false);
+    setAquariums(remaining);
+    setActiveId(remaining[0].id);
+    setView("dashboard");
+  };
+
+  const handleSaveReading = () => {
+    if (!activeId) return;
+    setAquariums((prev) =>
+      prev.map((a) => {
+        if (a.id === activeId) {
+          const newData = [...a.data, { ...draft }];
+          // Sort by date to ensure historical order
+          newData.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+          return { ...a, data: newData };
+        }
+        return a;
+      })
+    );
+    setDraft({ ...EMPTY_READING, date: format(new Date(), "yyyy-MM-dd") });
+  };
+
+  const handleDeleteRow = (index: number) => {
+    if (!activeId) return;
+    setAquariums((prev) =>
+      prev.map((a) =>
+        a.id === activeId
+          ? { ...a, data: a.data.filter((_, i) => i !== index) }
+          : a
+      )
+    );
+  };
+
+  const getStatus = (param: string, value: string) => {
+    if (!value || value === "N/A") return "neutral";
+    const num = parseFloat(value.replace(/[^\d.]/g, ""));
+    if (isNaN(num)) return "neutral";
+
+    switch (param) {
+      case "ammonia":
+      case "nitrite":
+        return num === 0 ? "ideal" : num < 0.5 ? "warning" : "danger";
+      case "nitrate":
+        return num < 20 ? "ideal" : num < 40 ? "warning" : "danger";
+      case "ph":
+        return num >= 7.0 && num <= 8.4 ? "ideal" : "warning";
+      default:
+        return "neutral";
+    }
+  };
+
+  if (view === "dashboard") {
+    return (
+      <Dashboard 
+        aquariums={aquariums} 
+        onSelect={(id) => {
+          setActiveId(id);
+          setIsDeleteTankOpen(false);
+          setIsRenameOpen(false);
+          setView("aquarium");
+        }}
+        onImport={handleImport}
+      />
+    );
+  }
+
+  if (!activeAquarium) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-50">
+        <div className="text-center space-y-4">
+          <Fish className="mx-auto h-12 w-12 text-blue-500 animate-pulse" />
+          <p className="text-slate-500 font-medium">Loading your aquariums...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <TooltipProvider>
+      <div className="min-h-screen bg-slate-50/50 p-4 md:p-8 font-sans text-slate-900">
+      <div className="mx-auto max-w-7xl space-y-8">
+        {/* Header */}
+        <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-4">
+            <Button 
+              variant="ghost" 
+              size="icon" 
+              onClick={() => setView("dashboard")}
+              className="rounded-full hover:bg-slate-100"
+            >
+              <ArrowLeft size={20} className="text-slate-500" />
+            </Button>
+            <div className={cn("rounded-xl p-2.5 shadow-lg shadow-blue-200/20", activeColorClasses.includes("bg-") ? activeColorClasses : "bg-blue-600 text-white")}>
+              <ActiveIcon size={24} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <DropdownMenu>
+                  <DropdownMenuTrigger className={cn(buttonVariants({ variant: "ghost" }), "h-auto p-0 hover:bg-transparent flex items-center gap-2 group")}>
+                    <h1 className="text-2xl font-bold tracking-tight text-slate-900 group-hover:text-blue-600 transition-colors">
+                      {activeAquarium.name}
+                    </h1>
+                    <ChevronDown size={20} className="text-slate-400 group-hover:text-blue-600 transition-colors" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-64">
+                    <div className="px-2 py-1.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                      Switch Aquarium
+                    </div>
+                    {aquariums.map((a) => {
+                      const ItemIcon = getAquariumIcon(a.name);
+                      return (
+                        <DropdownMenuItem
+                          key={a.id}
+                          onClick={() => setActiveId(a.id)}
+                          className={activeId === a.id ? "bg-blue-50 text-blue-600 font-medium" : ""}
+                        >
+                          <ItemIcon size={14} className="mr-2" />
+                          {a.name}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={() => setIsRenameOpen(true)}>
+                      <Pencil size={14} className="mr-2" />
+                      Rename Current Tank
+                    </DropdownMenuItem>
+                    <DropdownMenuItem 
+                      onClick={() => setIsDeleteTankOpen(true)}
+                      disabled={aquariums.length <= 1}
+                      className="text-rose-600 focus:text-rose-600"
+                    >
+                      <Trash2 size={14} className="mr-2" />
+                      Delete Current Tank
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+              <p className="text-sm font-medium text-slate-500">
+                {activeAquarium.description || "Aquarium Water Parameter Dashboard"}
+              </p>
+            </div>
+          </div>
+          
+          <div className="flex items-center gap-3">
+            <ImportDialog onImport={handleImport} />
+          </div>
+        </header>
+
+        {/* New Reading Section */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-slate-800">
+              <PlusCircle size={20} className="text-blue-600" />
+              <h2 className="text-lg font-semibold">Log New Reading</h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <label htmlFor="reading-date" className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">Reading Date:</label>
+              <Input
+                id="reading-date"
+                type="date"
+                value={draft.date}
+                onChange={(e) => setDraft(prev => ({ ...prev, date: e.target.value }))}
+                className="h-8 w-40 text-xs font-mono bg-white border-slate-200 shadow-sm"
+              />
+            </div>
+          </div>
+          
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <ParameterCard
+              title="pH Level"
+              value={draft.ph}
+              status={getStatus("ph", draft.ph)}
+              onChange={(val) => setDraft(prev => ({ ...prev, ph: val }))}
+            />
+            <ParameterCard
+              title="Ammonia"
+              value={draft.ammonia}
+              unit="ppm"
+              status={getStatus("ammonia", draft.ammonia)}
+              onChange={(val) => setDraft(prev => ({ ...prev, ammonia: val }))}
+            />
+            <ParameterCard
+              title="Nitrite"
+              value={draft.nitrite}
+              unit="ppm"
+              status={getStatus("nitrite", draft.nitrite)}
+              onChange={(val) => setDraft(prev => ({ ...prev, nitrite: val }))}
+            />
+            <ParameterCard
+              title="Nitrate"
+              value={draft.nitrate}
+              unit="ppm"
+              status={getStatus("nitrate", draft.nitrate)}
+              onChange={(val) => setDraft(prev => ({ ...prev, nitrate: val }))}
+            />
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-4 items-end">
+            <div className="flex-1 w-full space-y-2">
+              <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider ml-1">Notes</label>
+              <Input 
+                placeholder="Add notes about this reading (e.g. Water change, added fish...)" 
+                value={draft.notes}
+                onChange={(e) => setDraft(prev => ({ ...prev, notes: e.target.value }))}
+                className="bg-white border-slate-200"
+              />
+            </div>
+            <Button 
+              onClick={handleSaveReading} 
+              className="bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-200 gap-2 px-8 h-10"
+              disabled={!draft.ph && !draft.ammonia && !draft.nitrite && !draft.nitrate}
+            >
+              <Save size={18} />
+              Save Reading
+            </Button>
+          </div>
+        </section>
+
+        {/* Main Content */}
+        <div className="grid gap-8 lg:grid-cols-3">
+          <div className="lg:col-span-3">
+            <ParameterChart data={chartData} />
+          </div>
+          <div className="lg:col-span-3">
+            <WaterTable data={activeAquarium.data} onDeleteRow={handleDeleteRow} />
+          </div>
+        </div>
+
+        {/* Footer */}
+        <footer className="pt-8 border-t border-slate-200 text-center">
+          <p className="text-xs font-mono text-slate-400 uppercase tracking-widest">
+            &copy; 2024 AquaTrack System • Multi-Tank Management
+          </p>
+        </footer>
+      </div>
+
+      <RenameDialog 
+        open={isRenameOpen} 
+        onOpenChange={setIsRenameOpen}
+        currentName={activeAquarium.name}
+        currentDescription={activeAquarium.description || ""}
+        onUpdate={handleRename}
+      />
+
+      <ConfirmDeleteDialog
+        open={isDeleteTankOpen}
+        onOpenChange={setIsDeleteTankOpen}
+        onConfirm={handleDelete}
+        title={`Delete "${activeAquarium.name}"?`}
+        description="This will permanently delete this aquarium and all its historical water parameter logs. This action cannot be undone."
+      />
+    </div>
+    </TooltipProvider>
+  );
+}
+
+
+
+
