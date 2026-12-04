@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, ReactNode } from "react";
-import { Aquarium, getAquariumIcon, getAquariumColor } from "../data";
+import { Aquarium, WaterParameter, getAquariumIcon, getAquariumColor } from "../data";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -59,10 +59,16 @@ interface DashboardProps {
   aquariums: Aquarium[];
   onSelect: (id: string) => void;
   onImport: (aquarium: Aquarium) => void;
+  onImportToExisting?: (
+    aquariumId: string,
+    data: WaterParameter[],
+    mode: "append" | "replace",
+    skipDuplicates: boolean
+  ) => void;
   authSlot?: ReactNode;
 }
 
-export function Dashboard({ aquariums, onSelect, onImport, authSlot }: DashboardProps) {
+export function Dashboard({ aquariums, onSelect, onImport, onImportToExisting, authSlot }: DashboardProps) {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>(() => {
     try {
@@ -209,7 +215,9 @@ export function Dashboard({ aquariums, onSelect, onImport, authSlot }: Dashboard
             </div>
 
             <ImportDialog
+              aquariums={aquariums}
               onImport={onImport}
+              onImportToExisting={onImportToExisting}
               open={isAddOpen}
               onOpenChange={setIsAddOpen}
             />

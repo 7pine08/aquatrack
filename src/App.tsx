@@ -14,6 +14,7 @@ import { ImportDialog } from "./components/ImportDialog";
 import { RenameDialog } from "./components/RenameDialog";
 import { Dashboard } from "./components/Dashboard";
 import { ConfirmDeleteDialog } from "./components/ConfirmDeleteDialog";
+import { mergeWaterParameters } from "./lib/sheetImport";
 import { AuthButton } from "./components/AuthButton";
 import { ChevronDown, Pencil, Trash2, Save, PlusCircle, ArrowLeft, Fish } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -168,6 +169,35 @@ export default function App() {
     void persistTank(tankWithTimestamp);
   };
 
+  const handleImportToExisting = (
+    aquariumId: string,
+    incomingData: WaterParameter[],
+    mode: "append" | "replace",
+    skipDuplicates: boolean
+  ) => {
+    let updatedTank: Aquarium | null = null;
+    setAquariums((prev) =>
+      prev.map((tank) => {
+        if (tank.id !== aquariumId) return tank;
+        const merged = mergeWaterParameters(
+          tank.data,
+          incomingData,
+          mode,
+          skipDuplicates
+        );
+        updatedTank = { ...tank, data: merged.data };
+        return updatedTank;
+      })
+    );
+    setActiveId(aquariumId);
+    setIsDeleteTankOpen(false);
+    setIsRenameOpen(false);
+    setView("aquarium");
+    if (updatedTank) {
+      void persistTank(updatedTank);
+    }
+  };
+
   const handleRename = (newName: string, newDescription: string) => {
     if (!activeId) return;
     let updatedTank: Aquarium | null = null;
@@ -298,6 +328,7 @@ export default function App() {
             setView("aquarium");
           }}
           onImport={handleImport}
+          onImportToExisting={handleImportToExisting}
           authSlot={authControl}
         />
       </>
@@ -387,8 +418,24 @@ export default function App() {
             </div>
           </div>
           
-          <div className="flex items-center gap-3">
-            <ImportDialog onImport={handleImport} />
+          <div className="flex items-center gap-2">
+            <ImportDialog
+              aquariums={aquariums}
+              defaultDestination="existing"
+              defaultTargetAquariumId={activeAquarium.id}
+              triggerLabel="Import Sheet"
+              triggerIcon="upload"
+              onImport={handleImport}
+              onImportToExisting={handleImportToExisting}
+            />
+            <ImportDialog
+              aquariums={aquariums}
+              defaultDestination="new"
+              triggerLabel="Add Aquarium"
+              triggerIcon="plus"
+              onImport={handleImport}
+              onImportToExisting={handleImportToExisting}
+            />
             {authControl}
           </div>
         </header>
