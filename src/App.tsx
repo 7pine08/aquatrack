@@ -256,6 +256,20 @@ export default function App() {
     }
   };
 
+  const handleEditRow = (index: number, updated: WaterParameter) => {
+    if (!activeAquarium) return;
+    if (index < 0 || index >= activeAquarium.data.length) return;
+    const newData = activeAquarium.data.map((entry, i) =>
+      i === index ? { ...updated } : entry
+    );
+    newData.sort((x, y) => new Date(x.date).getTime() - new Date(y.date).getTime());
+    const updatedTank: Aquarium = { ...activeAquarium, data: newData };
+    setAquariums((prev) =>
+      prev.map((a) => (a.id === activeAquarium.id ? updatedTank : a))
+    );
+    void persistTank(updatedTank);
+  };
+
   const handleDeleteRow = (index: number) => {
     if (!activeId) return;
     let updatedTank: Aquarium | null = null;
@@ -516,7 +530,11 @@ export default function App() {
             <ParameterChart data={chartData} />
           </div>
           <div className="lg:col-span-3">
-            <WaterTable data={activeAquarium.data} onDeleteRow={handleDeleteRow} />
+            <WaterTable
+              data={activeAquarium.data}
+              onEditRow={handleEditRow}
+              onDeleteRow={handleDeleteRow}
+            />
           </div>
         </div>
 
