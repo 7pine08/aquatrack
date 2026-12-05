@@ -14,11 +14,39 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { format, parseISO } from "date-fns";
-import { WaterParameter } from "@/src/data";
-import { Trash2 } from "lucide-react";
+import { WaterParameter, parseValue } from "@/src/data";
+import { ArrowDown, ArrowUp, ArrowUpDown, Trash2 } from "lucide-react";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { cn } from "@/lib/utils";
+
+type SortColumn = "date" | "ph" | "ammonia" | "nitrite" | "nitrate";
+type SortDirection = "asc" | "desc";
+
+const SORTABLE_COLUMNS: {
+  key: SortColumn;
+  label: string;
+  className?: string;
+}[] = [
+  { key: "date", label: "Date", className: "w-[140px]" },
+  { key: "ph", label: "pH" },
+  { key: "ammonia", label: "Ammonia" },
+  { key: "nitrite", label: "Nitrite" },
+  { key: "nitrate", label: "Nitrate" },
+];
+
+function getNumericSortValue(row: WaterParameter, column: Exclude<SortColumn, "date">): number | null {
+  return parseValue(row[column], column === "ph" ? "midpoint" : "upper");
+}
+
+function formatTableDate(dateStr: string): string {
+  try {
+    return format(parseISO(dateStr), "MMM d, yyyy");
+  } catch {
+    return dateStr;
+  }
+}
 
 interface WaterTableProps {
   data: WaterParameter[];
@@ -27,9 +55,50 @@ interface WaterTableProps {
 
 export function WaterTable({ data, onDeleteRow }: WaterTableProps) {
   const [deleteIndex, setDeleteIndex] = useState<number | null>(null);
+  const [sortColumn, setSortColumn] = useState<SortColumn>("date");
+  const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
 
-  // We need to reverse the data for display, but keep track of the original index
-  const displayData = [...data].map((row, originalIndex) => ({ ...row, originalIndex })).reverse();
+  const handleSort = (column: SortColumn) => {
+    if (sortColumn === column) {
+      setSortDirection((prev) => (prev === "desc" ? "asc" : "desc"));
+    } else {
+      setSortColumn(column);
+      setSortDirection("desc");
+    }
+  };
+
+  // Preserve originalIndex so row deletion always targets the right entry regardless of sort order
+  const displayData = useMemo(() => {
+    const indexed = data.map((row, originalIndex) => ({ ...row, originalIndex }));
+    const multiplier = sortDirection === "asc" ? 1 : -1;
+
+    return indexed.sort((a, b) => {
+      if (sortColumn === "date") {
+        const dateCmp = a.date.localeCompare(b.date);
+        if (dateCmp !== 0) return dateCmp * multiplier;
+        return (a.originalIndex - b.originalIndex) * multiplier;
+      }
+
+      const aVal = getNumericSortValue(a, sortColumn);
+      const bVal = getNumericSortValue(b, sortColumn);
+
+      // Always keep empty / N/A entries at the bottom regardless of sort direction
+      if (aVal === null && bVal === null) {
+        const dateCmp = b.date.localeCompare(a.date);
+        return dateCmp !== 0 ? dateCmp : b.originalIndex - a.originalIndex;
+      }
+      if (aVal === null) return 1;
+      if (bVal === null) return -1;
+
+      if (aVal !== bVal) {
+        return (aVal - bVal) * multiplier;
+      }
+
+      // Tie-break equal parameter readings by newest date first
+      const dateCmp = b.date.localeCompare(a.date);
+      return dateCmp !== 0 ? dateCmp : b.originalIndex - a.originalIndex;
+    });
+  }, [data, sortColumn, sortDirection]);
 
   const handleDelete = () => {
     if (deleteIndex !== null) {
@@ -48,11 +117,45 @@ export function WaterTable({ data, onDeleteRow }: WaterTableProps) {
           <Table>
             <TableHeader className="bg-slate-50/50 sticky top-0 z-10">
               <TableRow>
-                <TableHead className="w-[120px] font-mono text-[10px] uppercase tracking-wider text-slate-500">Date</TableHead>
-                <TableHead className="font-mono text-[10px] uppercase tracking-wider text-slate-500">pH</TableHead>
-                <TableHead className="font-mono text-[10px] uppercase tracking-wider text-slate-500">Ammonia</TableHead>
-                <TableHead className="font-mono text-[10px] uppercase tracking-wider text-slate-500">Nitrite</TableHead>
-                <TableHead className="font-mono text-[10px] uppercase tracking-wider text-slate-500">Nitrate</TableHead>
+                {SORTABLE_COLUMNS.map(({ key, label, className }) => {
+                  const isActive = sortColumn === key;
+                  const ariaSort = isActive
+                    ? sortDirection === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : "none";
+
+                  return (
+                    <TableHead
+                      key={key}
+                      aria-sort={ariaSort}
+                      className={cn(
+                        "font-mono text-[10px] uppercase tracking-wider text-slate-500",
+                        className
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort(key)}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 uppercase tracking-wider transition-colors hover:text-slate-900 focus:outline-none cursor-pointer",
+                          isActive && "text-slate-900 font-semibold"
+                        )}
+                      >
+                        <span>{label}</span>
+                        {isActive ? (
+                          sortDirection === "asc" ? (
+                            <ArrowUp size={12} className="text-blue-600" />
+                          ) : (
+                            <ArrowDown size={12} className="text-blue-600" />
+                          )
+                        ) : (
+                          <ArrowUpDown size={12} className="text-slate-300" />
+                        )}
+                      </button>
+                    </TableHead>
+                  );
+                })}
                 <TableHead className="font-mono text-[10px] uppercase tracking-wider text-slate-500">Notes</TableHead>
                 <TableHead className="w-[50px]"></TableHead>
               </TableRow>
@@ -68,7 +171,7 @@ export function WaterTable({ data, onDeleteRow }: WaterTableProps) {
                 displayData.map((row) => (
                 <TableRow key={`${row.date}-${row.originalIndex}`} className="hover:bg-slate-50/50 transition-colors group">
                   <TableCell className="font-medium text-slate-700">
-                    {format(parseISO(row.date), "MMM d, yyyy")}
+                    {formatTableDate(row.date)}
                   </TableCell>
                   <TableCell className="text-slate-600">{row.ph || "—"}</TableCell>
                   <TableCell className="text-slate-600">{row.ammonia || "—"}</TableCell>

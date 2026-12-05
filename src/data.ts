@@ -1,5 +1,7 @@
 import { Waves, Fish, Shell, Bug, Leaf, Anchor, LucideIcon } from "lucide-react";
 
+export const APP_VERSION = "0.3.0";
+
 export interface WaterParameter {
   date: string;
   ph: string;
@@ -51,28 +53,82 @@ export const INITIAL_DATA: WaterParameter[] = [
   { date: "2025-12-06", ph: "", ammonia: "", nitrite: "", nitrate: "", notes: "Added Seahchem Flourish" },
 ];
 
-export const parseValue = (val: string): number | null => {
-  if (!val || val === "N/A" || val === "") return null;
-  
-  if (val.includes("-")) {
-    const parts = val.split("-").map(p => parseFloat(p.replace(/[^\d.]/g, "")));
-    return (parts[0] + parts[1]) / 2;
-  }
-  
-  const num = parseFloat(val.replace(/[^\d.]/g, ""));
-  return isNaN(num) ? null : num;
+export type RangeStrategy = "midpoint" | "upper";
+
+export interface ChartDataPoint {
+  date: string;
+  ph: number | null;
+  ammonia: number | null;
+  nitrite: number | null;
+  nitrate: number | null;
+  raw: {
+    ph: string;
+    ammonia: string;
+    nitrite: string;
+    nitrate: string;
+  };
+  original: WaterParameter;
+}
+
+export const roundToMaxTwoDecimals = (num: number): number => {
+  const rounded = Number(num.toFixed(2));
+  return Object.is(rounded, -0) ? 0 : rounded;
 };
 
-export const getChartData = (data: WaterParameter[]) => {
+export const parseValue = (
+  val: string,
+  rangeStrategy: RangeStrategy = "midpoint"
+): number | null => {
+  const trimmed = val?.trim();
+  if (!trimmed || trimmed.toUpperCase() === "N/A") return null;
+
+  if (/[-–—]/.test(trimmed)) {
+    const parts = trimmed
+      .split(/[-–—]/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    if (parts.length >= 2) {
+      const nums = parts
+        .map((p) => parseFloat(p.replace(/[^\d.]/g, "")))
+        .filter((n) => !Number.isNaN(n));
+
+      if (nums.length >= 2) {
+        const resolved =
+          rangeStrategy === "upper"
+            ? Math.max(nums[0], nums[1])
+            : (nums[0] + nums[1]) / 2;
+        return roundToMaxTwoDecimals(resolved);
+      }
+    }
+  }
+
+  const num = parseFloat(trimmed.replace(/[^\d.]/g, ""));
+  return Number.isNaN(num) ? null : roundToMaxTwoDecimals(num);
+};
+
+export const getChartData = (data: WaterParameter[]): ChartDataPoint[] => {
   return data
-    .filter(d => d.ph !== "" || d.ammonia !== "" || d.nitrite !== "" || d.nitrate !== "")
-    .map(d => ({
+    .filter(
+      (d) =>
+        d.ph !== "" ||
+        d.ammonia !== "" ||
+        d.nitrite !== "" ||
+        d.nitrate !== ""
+    )
+    .map((d) => ({
       date: d.date,
-      ph: parseValue(d.ph),
-      ammonia: parseValue(d.ammonia),
-      nitrite: parseValue(d.nitrite),
-      nitrate: parseValue(d.nitrate),
-      original: d
+      ph: parseValue(d.ph, "midpoint"),
+      ammonia: parseValue(d.ammonia, "upper"),
+      nitrite: parseValue(d.nitrite, "upper"),
+      nitrate: parseValue(d.nitrate, "upper"),
+      raw: {
+        ph: d.ph,
+        ammonia: d.ammonia,
+        nitrite: d.nitrite,
+        nitrate: d.nitrate,
+      },
+      original: d,
     }));
 };
 

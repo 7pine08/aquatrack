@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, ReactNode } from "react";
-import { Aquarium, WaterParameter, getAquariumIcon, getAquariumColor } from "../data";
+import { APP_VERSION, Aquarium, WaterParameter, getAquariumIcon, getAquariumColor } from "../data";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -262,7 +262,7 @@ export function Dashboard({ aquariums, onSelect, onImport, onImportToExisting, a
 
         <footer className="pt-8 border-t border-slate-200 text-center">
           <p className="text-xs font-mono text-slate-400 uppercase tracking-widest">
-            &copy; 2024 AquaTrack System • Dashboard View
+            &copy; 2026 AquaTrack System • Dashboard View • v{APP_VERSION}
           </p>
         </footer>
       </div>

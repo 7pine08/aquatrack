@@ -6,7 +6,7 @@ import {
   saveAquarium,
   removeAquarium,
 } from "./lib/firestore";
-import { INITIAL_DATA, Aquarium, getChartData, WaterParameter, getAquariumIcon, getAquariumColor } from "./data";
+import { APP_VERSION, INITIAL_DATA, Aquarium, getChartData, WaterParameter, getAquariumIcon, getAquariumColor } from "./data";
 import { ParameterCard } from "./components/ParameterCard";
 import { ParameterChart } from "./components/ParameterChart";
 import { WaterTable } from "./components/WaterTable";
@@ -523,7 +523,7 @@ export default function App() {
         {/* Footer */}
         <footer className="pt-8 border-t border-slate-200 text-center">
           <p className="text-xs font-mono text-slate-400 uppercase tracking-widest">
-            &copy; 2024 AquaTrack System • Multi-Tank Management
+            &copy; 2026 AquaTrack System • Multi-Tank Management • v{APP_VERSION}
           </p>
         </footer>
       </div>
